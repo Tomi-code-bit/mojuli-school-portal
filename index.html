@@ -3475,7 +3475,7 @@ function teacherResultsPanelHTML(kind){
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-sm ${activeTeacherView==='pupil'?'btn-navy':'btn-ghost'}" onclick="setTeacherResultsView('pupil','${kind}')">🧑‍🎓 Per-Pupil Gradebook</button>
         <button class="btn btn-sm ${activeTeacherView==='broadsheet'?'btn-navy':'btn-ghost'}" onclick="setTeacherResultsView('broadsheet','${kind}')">📊 Class Broadsheet (${classRoster.length} Pupils)</button>
-        ${kind==='primary' && classRoster.some(p=>p.cls==='Primary 4') ? `<button class="btn btn-ghost btn-sm" onclick="importPrimary4Scores('${kind}')">📥 Import Primary 4 exam scores</button>` : ''}
+        ${kind==='primary' && classRoster.some(p=>p.cls==='Primary 4') ? `<button class="btn btn-ghost btn-sm" onclick="importPrimary4Scores('${kind}')">📥 Import Primary 4 exam scores</button> <button class="btn btn-ghost btn-sm" onclick="importPrimary4CA3('${kind}')">📥 Import Primary 4 3rd test (CA 3)</button>` : ''}
         <button class="btn btn-gold btn-sm" onclick="printReportCardForPupil('${pupil.id}','${kind}')">🖨 Print ${pupil.name}'s Report</button>
       </div>
     </div>
@@ -3922,33 +3922,56 @@ function _lev(a, b){ const m = a.length, n = b.length, d = []; for (let i = 0; i
 function _nameToks(n){ return String(n || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean); }
 function _nameScore(sheet, pupil){ const pt = _nameToks(pupil); let sc = 0;
   _nameToks(sheet).forEach(t => { if (pt.some(x => x === t || _lev(x, t) <= (t.length >= 6 ? 2 : 1) || (Math.min(x.length, t.length) >= 3 && (x.startsWith(t) || t.startsWith(x))) || (Math.min(x.length, t.length) >= 6 && (x.includes(t) || t.includes(x))))) sc++; }); return sc; }
-function importPrimary4Scores(kind){
+/* Primary 4 3rd test (CA 3) sheet: QR, VR, CRS, H/E, Agric, PHE, Yoruba, H/W, History, B.Sci&Tech, Computer, Maths, English, S/S, CCA, Civic */
+const P4_CA3_SCORES = [
+  [['Ajayi Mercy'],                          [18,13,20,16,12,18, 8,18, 8,12,null, 6,12,14,20,14]],
+  [['Oluwagbenga Praise'],                   [14,13,20,20,18,20,12,14,16,18,null, 8,12,12,20,20]],
+  [['Ojo Tiresimi'],                         [12, 4,20,16,12,12,12,16, 8, 5,null, 2, 2,10, 8, 4]],
+  [['Alonge Feranmi'],                       [18,13,20,16,10,18,16,18, 8,10,null, 8,12,14,16,16]],
+  [['Adebayo Odunayo'],                      [ 2, 9,20,18,10, 8, 8,16, 5, 8,null, 4, 8, 8, 8, 2]],
+  [['Olawole Goodness','Olawole Mercy'],     [14,11,20,18,14,12, 8,16, 8,10,null, 4, 4, 6,12, 8]],
+  [['Falade Inioluwa'],                      [ 2,11,20,16,12, 8, 8,14, 5, 5,null, 2, 8, 8, 8, 4]],
+  [['Alonge Ayo'],                           [20, 9,20,20,10,16,12,14, 8,10,null, 8, 8,10,10,10]],
+  [['Wele Esther'],                          [18, 6,20,20,14,16, 8,18,14,10,null,10, 8,14,10,12]]
+];
+function _ca3Map(v){ const avg = (x, y) => Math.round((x + y) / 2);
+  return { 'Quantitative Reasoning': v[0], 'Verbal Reasoning': v[1], 'Christian Religious Studies': v[2], 'Pre-Vocational Studies': avg(v[3], v[4]),
+    'Physical & Health Education': v[5], 'Yoruba': v[6], 'Handwriting': v[7], 'History': v[8], 'Basic Science and Technology': v[9],
+    'Mathematics': v[11], 'English Language': v[12], 'Social and Citizenship Education': avg(v[13], v[15]), 'Cultural and Creative Arts': v[14] }; }
+function _importP4(kind, title, field, rows){
   const pups = (classRoster || []).filter(p => p.cls === 'Primary 4');
   if (!pups.length) { toast('No Primary 4 pupils are enrolled yet. Enroll them first, then import.'); return; }
   showModal({
-    title: 'Import Primary 4 First Term exam scores?',
-    message: 'This fills the Exam column for the 9 Primary 4 pupils on the class score sheet (matched by name), and adds any missing subjects. CA scores are not touched.',
-    confirmText: 'Import scores',
+    title, confirmText: 'Import scores',
+    message: `This fills the ${field === 'exam' ? 'Exam' : 'CA 3'} column for the ${rows.length} Primary 4 pupils on the class score sheet (matched by name), and adds any missing subjects. Other scores are not touched.`,
     onConfirm: () => {
       const used = new Set(), done = [], missed = [];
-      P4_FIRST_TERM_SCORES.forEach(([nm, vals]) => {
+      rows.forEach(([names, map]) => {
         let best = null, bs = 0, tie = false;
-        pups.forEach(p => { if (used.has(p.id)) return; const sc = _nameScore(nm, p.name); if (sc > bs) { bs = sc; best = p; tie = false; } else if (sc === bs && sc > 0) tie = true; });
-        if (!best || bs < 2 || tie) { missed.push(nm); return; }
+        pups.forEach(p => { if (used.has(p.id)) return; const sc = Math.max(...names.map(n => _nameScore(n, p.name))); if (sc > bs) { bs = sc; best = p; tie = false; } else if (sc === bs && sc > 0) tie = true; });
+        if (!best || bs < 2 || tie) { missed.push(names[0]); return; }
         used.add(best.id); getPupilResults(best.id);
-        const rows = pupilScoresStore[best.id], claimed = new Set();
-        P4_SHEET_SUBJECTS.forEach(([canon, re], i) => {
-          let row = rows.find(r => !claimed.has(r) && re.test(r.subject));
-          if (!row) { row = { subject: canon, ca1:0, ca2:0, ca3:0, exam:0, lastTermBF:0, position:'-', remark:'' }; rows.push(row); }
-          claimed.add(row); row.exam = vals[i];
+        const rws = pupilScoresStore[best.id], claimed = new Set();
+        P4_SHEET_SUBJECTS.forEach(([canon, re]) => {
+          if (map[canon] === undefined || map[canon] === null) return;
+          let row = rws.find(r => !claimed.has(r) && re.test(r.subject));
+          if (!row) { row = { subject: canon, ca1:0, ca2:0, ca3:0, exam:0, lastTermBF:0, position:'-', remark:'' }; rws.push(row); }
+          claimed.add(row); row[field] = map[canon];
         });
-        done.push(best.name);
+        done.push(best);
       });
-      if (done.length) { const first = (classRoster.find(p => p.name === done[0]) || pups[0]).id; try { syncClassSubjects(first); } catch(e) {} }
+      if (done.length) { try { syncClassSubjects(done[0].id); } catch(e) {} }
       savePupilScoresStore(); renderTeacherResultsPanel(kind); Sound.playSuccess();
-      toast(`Imported exam scores for ${done.length} pupil${done.length === 1 ? '' : 's'}.` + (missed.length ? ` Not matched: ${missed.join(', ')}.` : ''));
+      toast(`Imported ${field === 'exam' ? 'exam' : 'CA 3'} scores for ${done.length} pupil${done.length === 1 ? '' : 's'}.` + (missed.length ? ` Not matched: ${missed.join(', ')}.` : ''));
     }
   });
+}
+function importPrimary4Scores(kind){
+  _importP4(kind, 'Import Primary 4 First Term exam scores?', 'exam',
+    P4_FIRST_TERM_SCORES.map(([nm, vals]) => [[nm], Object.fromEntries(P4_SHEET_SUBJECTS.map(([c], i) => [c, vals[i]]))]));
+}
+function importPrimary4CA3(kind){
+  _importP4(kind, 'Import Primary 4 third test (CA 3) scores?', 'ca3', P4_CA3_SCORES.map(([nm, v]) => [nm, _ca3Map(v)]));
 }
 
 function promptAddPupilSubject(pupilId, kind) {
