@@ -3909,10 +3909,10 @@ const P4_SHEET_SUBJECTS = [
 const P4_FIRST_TERM_SCORES = [
   ['Adebayo Odunayo',   [22,24,26,24,23,23,21,25,26,20,20,30,20,20]],
   ['Ajayi Mercy',       [22,29,25,30,30,29,30,30,35,20,24,32,21,23]],
-  ['Alonge Ayomide',    [30,25,27,25,31,22,22,24,29,22,28,30,20,23]],
+  ['Alonge Ayo',        [30,25,27,25,31,22,22,24,29,22,28,30,20,23]],
   ['Alonge Feranmi',    [24,24,27,23,26,29,32,35,34,27,32,35,23,20]],
   ['Falade Inioluwa',   [20,28,23,27,30,20,21,25,24,20,20,30,20,20]],
-  ['Ojo Oluwatiresimi', [20,22,26,28,31,24,30,29,28,23,22,25,24,20]],
+  ['Ojo Tiresimi',      [20,22,26,28,31,24,30,29,28,23,22,25,24,20]],
   ['Olawole Goodness',  [25,20,21,23,30,22,22,30,33,20,21,25,22,22]],
   ['Oluwagbenga Praise',[28,27,26,26,34,29,30,40,37,26,21,35,26,22]],
   ['Wele Esther',       [20,26,25,25,30,21,24,30,31,23,24,34,20,23]]
@@ -3921,7 +3921,7 @@ function _lev(a, b){ const m = a.length, n = b.length, d = []; for (let i = 0; i
   for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1)); return d[m][n]; }
 function _nameToks(n){ return String(n || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean); }
 function _nameScore(sheet, pupil){ const pt = _nameToks(pupil); let sc = 0;
-  _nameToks(sheet).forEach(t => { if (pt.some(x => x === t || _lev(x, t) <= (t.length >= 6 ? 2 : 1))) sc++; }); return sc; }
+  _nameToks(sheet).forEach(t => { if (pt.some(x => x === t || _lev(x, t) <= (t.length >= 6 ? 2 : 1) || (Math.min(x.length, t.length) >= 3 && (x.startsWith(t) || t.startsWith(x))) || (Math.min(x.length, t.length) >= 6 && (x.includes(t) || t.includes(x))))) sc++; }); return sc; }
 function importPrimary4Scores(kind){
   const pups = (classRoster || []).filter(p => p.cls === 'Primary 4');
   if (!pups.length) { toast('No Primary 4 pupils are enrolled yet. Enroll them first, then import.'); return; }
