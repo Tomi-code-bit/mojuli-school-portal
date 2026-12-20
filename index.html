@@ -3475,6 +3475,7 @@ function teacherResultsPanelHTML(kind){
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-sm ${activeTeacherView==='pupil'?'btn-navy':'btn-ghost'}" onclick="setTeacherResultsView('pupil','${kind}')">🧑‍🎓 Per-Pupil Gradebook</button>
         <button class="btn btn-sm ${activeTeacherView==='broadsheet'?'btn-navy':'btn-ghost'}" onclick="setTeacherResultsView('broadsheet','${kind}')">📊 Class Broadsheet (${classRoster.length} Pupils)</button>
+        ${kind==='primary' && classRoster.some(p=>p.cls==='Primary 4') ? `<button class="btn btn-ghost btn-sm" onclick="importPrimary4Scores('${kind}')">📥 Import Primary 4 exam scores</button>` : ''}
         <button class="btn btn-gold btn-sm" onclick="printReportCardForPupil('${pupil.id}','${kind}')">🖨 Print ${pupil.name}'s Report</button>
       </div>
     </div>
@@ -3893,6 +3894,61 @@ function submitPupilEnrollModal(kind) {
 
 function promptAddNewPupil(kind) {
   showPupilEnrollmentModal(kind);
+}
+
+
+/* ---------- Primary 4 First Term exam scores (from the class score sheet) ---------- */
+const P4_SHEET_SUBJECTS = [
+  ['Mathematics', /^math/i], ['English Language', /english/i], ['Physical & Health Education', /physical|^phe\b/i],
+  ['Pre-Vocational Studies', /vocational|\bpvs\b|agric|home ec/i], ['Christian Religious Studies', /christian|^crs\b|religious/i],
+  ['Cultural and Creative Arts', /cultural|creative|^cca\b/i], ['Basic Science and Technology', /basic sci|\bbst\b|science (&|and) tech/i],
+  ['Handwriting', /hand ?writing/i], ['Social and Citizenship Education', /citizen|\bsce\b|civic|social/i], ['Yoruba', /yoruba/i],
+  ['Quantitative Reasoning', /quantitative|^qr\b|q\/r/i], ['Verbal Reasoning', /verbal|^vr\b|v\/r/i],
+  ['Computer Studies', /computer|digital|\bict\b/i], ['History', /history/i]
+];
+const P4_FIRST_TERM_SCORES = [
+  ['Adebayo Odunayo',   [22,24,26,24,23,23,21,25,26,20,20,30,20,20]],
+  ['Ajayi Mercy',       [22,29,25,30,30,29,30,30,35,20,24,32,21,23]],
+  ['Alonge Ayomide',    [30,25,27,25,31,22,22,24,29,22,28,30,20,23]],
+  ['Alonge Feranmi',    [24,24,27,23,26,29,32,35,34,27,32,35,23,20]],
+  ['Falade Inioluwa',   [20,28,23,27,30,20,21,25,24,20,20,30,20,20]],
+  ['Ojo Oluwatiresimi', [20,22,26,28,31,24,30,29,28,23,22,25,24,20]],
+  ['Olawole Goodness',  [25,20,21,23,30,22,22,30,33,20,21,25,22,22]],
+  ['Oluwagbenga Praise',[28,27,26,26,34,29,30,40,37,26,21,35,26,22]],
+  ['Wele Esther',       [20,26,25,25,30,21,24,30,31,23,24,34,20,23]]
+];
+function _lev(a, b){ const m = a.length, n = b.length, d = []; for (let i = 0; i <= m; i++) { d[i] = [i]; } for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1)); return d[m][n]; }
+function _nameToks(n){ return String(n || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean); }
+function _nameScore(sheet, pupil){ const pt = _nameToks(pupil); let sc = 0;
+  _nameToks(sheet).forEach(t => { if (pt.some(x => x === t || _lev(x, t) <= (t.length >= 6 ? 2 : 1))) sc++; }); return sc; }
+function importPrimary4Scores(kind){
+  const pups = (classRoster || []).filter(p => p.cls === 'Primary 4');
+  if (!pups.length) { toast('No Primary 4 pupils are enrolled yet. Enroll them first, then import.'); return; }
+  showModal({
+    title: 'Import Primary 4 First Term exam scores?',
+    message: 'This fills the Exam column for the 9 Primary 4 pupils on the class score sheet (matched by name), and adds any missing subjects. CA scores are not touched.',
+    confirmText: 'Import scores',
+    onConfirm: () => {
+      const used = new Set(), done = [], missed = [];
+      P4_FIRST_TERM_SCORES.forEach(([nm, vals]) => {
+        let best = null, bs = 0, tie = false;
+        pups.forEach(p => { if (used.has(p.id)) return; const sc = _nameScore(nm, p.name); if (sc > bs) { bs = sc; best = p; tie = false; } else if (sc === bs && sc > 0) tie = true; });
+        if (!best || bs < 2 || tie) { missed.push(nm); return; }
+        used.add(best.id); getPupilResults(best.id);
+        const rows = pupilScoresStore[best.id], claimed = new Set();
+        P4_SHEET_SUBJECTS.forEach(([canon, re], i) => {
+          let row = rows.find(r => !claimed.has(r) && re.test(r.subject));
+          if (!row) { row = { subject: canon, ca1:0, ca2:0, ca3:0, exam:0, lastTermBF:0, position:'-', remark:'' }; rows.push(row); }
+          claimed.add(row); row.exam = vals[i];
+        });
+        done.push(best.name);
+      });
+      if (done.length) { const first = (classRoster.find(p => p.name === done[0]) || pups[0]).id; try { syncClassSubjects(first); } catch(e) {} }
+      savePupilScoresStore(); renderTeacherResultsPanel(kind); Sound.playSuccess();
+      toast(`Imported exam scores for ${done.length} pupil${done.length === 1 ? '' : 's'}.` + (missed.length ? ` Not matched: ${missed.join(', ')}.` : ''));
+    }
+  });
 }
 
 function promptAddPupilSubject(pupilId, kind) {
