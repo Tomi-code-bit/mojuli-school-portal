@@ -10344,9 +10344,9 @@ function _attLocalKey(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padS
 function _attLastMarkedKey(){ const ro=_attRoster(); const ks=Object.keys(attendanceStore||{}).filter(k=>/^\d{4}-\d{2}-\d{2}$/.test(k) && ro.some(p=>(attendanceStore[k]||{})[p.id])).sort(); return ks.length?ks[ks.length-1]:null; }
 /* School days (Mon-Fri) in order, starting the day after the last marked day, n of them, never past today. */
 function _attPastDates(n){ const out=[]; const last=_attLastMarkedKey(); const today=_attLocalKey(new Date());
-  if(!last){ const d=new Date(); let guard=0; while(out.length<n && guard++<800){ const wd=d.getDay(); if(wd!==0 && wd!==6) out.unshift(_attLocalKey(d)); d.setDate(d.getDate()-1); } return out; }
+  if(!last){ const d=new Date(); let guard=0; while(out.length<n && guard++<800){ const wd=d.getDay(); if(wd!==0 && wd!==6 && !attHolidays[_attLocalKey(d)]) out.unshift(_attLocalKey(d)); d.setDate(d.getDate()-1); } return out; }
   const [y,m,dd]=last.split('-').map(Number); const d=new Date(y,m-1,dd+1); let guard=0;
-  while(out.length<n && guard++<800){ const k=_attLocalKey(d); if(k>today) break; const wd=d.getDay(); if(wd!==0 && wd!==6) out.push(k); d.setDate(d.getDate()+1); }
+  while(out.length<n && guard++<800){ const k=_attLocalKey(d); if(k>today) break; const wd=d.getDay(); if(wd!==0 && wd!==6 && !attHolidays[k]) out.push(k); d.setDate(d.getDate()+1); }
   return out; }
 function _attMarked(k){ const day=attendanceStore[k]||{}; return _attRoster().some(p=>day[p.id]); }
 function _attRoster(){ const c=teacherClass(); return c ? classRoster.filter(p=>p.cls===c) : classRoster; }
@@ -10356,7 +10356,7 @@ function startAttBack(){ const n=parseInt((_el('attBackN')||{}).value,10);
   { const ds=_attPastDates(n);
     if(!ds.length){ toast('Attendance is already up to date. There are no unmarked school days after the last marked day.','error'); return; }
     if(ds.length<n) toast('Only '+ds.length+' school day(s) after the last marked day, up to today.');
-    window._attBack={dates:ds,marked:ds.map(_attMarked),ticks:{}}; } renderTeacherAttendancePanel(); }
+    window._attBack={dates:ds,marked:ds.map(_attMarked),ticks:{},n:n}; } renderTeacherAttendancePanel(); }
 function cancelAttBack(){ window._attBack=null; renderTeacherAttendancePanel(); }
 function attBackTick(pid,i,on){ const t=window._attBack.ticks; (t[pid]=t[pid]||{})[i]=!!on; const c=document.getElementById('abc-'+pid); if(c) { const mk=window._attBack.marked, N=mk.filter(m=>!m).length, n=Object.keys(t[pid]).filter(i=>t[pid][i]&&!mk[i]).length; c.innerHTML=n+' / '+N+'<br><span style="font-weight:400;font-size:.78rem">present '+(n*2)+' · <span style="color:#B91C1C">absent '+((N-n)*2)+'</span> days</span>'; } }
 function attBackAll(pid,on){ const B=window._attBack; B.ticks[pid]={}; B.dates.forEach((d,i)=>{ if(!B.marked[i]) B.ticks[pid][i]=!!on; });
@@ -10406,7 +10406,7 @@ function _attLastMarkedText(){
   const keys = Object.keys(attendanceStore || {}).filter(k => Object.keys(attendanceStore[k] || {}).length).sort();
   if (!meta && !keys.length) return 'Attendance has not been marked yet.';
   const dayText = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long', year:'numeric' }); };
-  if (meta && meta.at && !isNaN(new Date(meta.at)) && (!keys.length || meta.key >= keys[keys.length - 1])) {
+  if (meta && meta.at && !isNaN(new Date(meta.at)) && (!keys.length || meta.key === keys[keys.length - 1])) {
     const t = new Date(meta.at);
     return 'Last marked: ' + dayText(meta.key) + ' at ' + t.toLocaleTimeString('en-GB', { hour:'2-digit', minute:'2-digit', hour12:true }).toUpperCase();
   }
@@ -10417,6 +10417,86 @@ function _attLastMarkedText(){
     const el = _el('teacherAttendancePanelBody'); if(!el) return;
     const old = el.querySelector('#attLastMarked'); if(old) old.remove();
     el.insertAdjacentHTML('afterbegin', `<div id="attLastMarked" style="margin-bottom:12px;padding:9px 14px;border-radius:8px;background:var(--surface);border:1px solid var(--border);font-weight:700;font-size:0.9rem">🕒 ${_enc(_attLastMarkedText())}</div>`);
+  }; }
+
+/* School holidays: skipped when adding days, and can be removed from attendance already saved */
+let attHolidays = DB.get('attendanceHolidays', {});
+function _attRangeKeys(from, to){ const out = []; const a = new Date(from + 'T12:00:00'), b = new Date((to || from) + 'T12:00:00'); if (isNaN(a) || isNaN(b) || b < a) return out;
+  for (let d = new Date(a), g = 0; d <= b && g++ < 200; d.setDate(d.getDate() + 1)) { const wd = d.getDay(); if (wd !== 0 && wd !== 6) out.push(_attLocalKey(d)); } return out; }
+function _attDayHasData(k){ return !!(attendanceStore[k] && Object.keys(attendanceStore[k]).length); }
+function _attApplyHolidays(keys, name){
+  keys.forEach(k => { attHolidays[k] = name || 'Holiday'; delete attendanceStore[k]; });
+  DB.set('attendanceHolidays', attHolidays); DB.set('attendanceStore', attendanceStore);
+}
+function addAttHoliday(){
+  const from = (_el('attHolFrom') || {}).value, to = (_el('attHolTo') || {}).value || from, name = ((_el('attHolName') || {}).value || '').trim() || 'Holiday';
+  if (!from) { toast('Pick the holiday date first', 'error'); return; }
+  const keys = _attRangeKeys(from, to);
+  if (!keys.length) { toast('No school days (Monday to Friday) in that range', 'error'); return; }
+  const hit = keys.filter(_attDayHasData);
+  const go = () => { _attApplyHolidays(keys, name); Sound.playSuccess(); toast(keys.length + ' holiday day(s) added' + (hit.length ? '. Removed from saved attendance: ' + hit.length + ' day(s).' : '.'), 'success'); renderTeacherAttendancePanel(); };
+  if (hit.length) showModal({ title: 'Remove these days from attendance?', message: hit.length + ' of these day(s) already have attendance saved. They will be deleted from every pupil\'s attendance and the totals will be worked out again without them.', confirmText: 'Yes, remove', cancelText: 'Cancel', onConfirm: go });
+  else go();
+}
+function removeAttHoliday(k){ delete attHolidays[k]; DB.set('attendanceHolidays', attHolidays); toast('Holiday removed from the list (it is a school day again)'); renderTeacherAttendancePanel(); }
+function attMakeHoliday(i){
+  const B = window._attBack; if (!B) return; const k = B.dates[i]; if (!k) return;
+  const go = () => { const keep = {}; Object.keys(B.ticks).forEach(pid => { keep[pid] = {}; Object.keys(B.ticks[pid]).forEach(ix => { keep[pid][B.dates[ix]] = B.ticks[pid][ix]; }); });
+    _attApplyHolidays([k], 'Holiday');
+    const ds = _attPastDates(B.n || B.dates.length); const ticks = {}; Object.keys(keep).forEach(pid => { ticks[pid] = {}; ds.forEach((d, ix) => { if (keep[pid][d]) ticks[pid][ix] = true; }); });
+    window._attBack = { dates: ds, marked: ds.map(_attMarked), ticks, n: B.n }; toast(_attNice(k) + ' is now a holiday and has been left out.'); renderTeacherAttendancePanel(); };
+  if (_attDayHasData(k)) showModal({ title: 'Make this a holiday?', message: _attNice(k) + ' already has attendance saved. It will be deleted from every pupil and the totals worked out again.', confirmText: 'Yes, remove', cancelText: 'Cancel', onConfirm: go });
+  else go();
+}
+{ const _rtap5 = renderTeacherAttendancePanel;
+  renderTeacherAttendancePanel = function(){ _rtap5.apply(this, arguments);
+    const el = _el('teacherAttendancePanelBody'); if (!el) return;
+    const B = window._attBack;
+    if (B) { const ths = el.querySelectorAll('thead th'); B.dates.forEach((d, i) => { const th = ths[4 + i]; if (th && !th.querySelector('.att-hol')) th.insertAdjacentHTML('beforeend', `<br><button class="btn btn-ghost btn-sm att-hol" style="padding:2px 6px;font-size:.68rem" onclick="attMakeHoliday(${i})">🏖 Holiday</button>`); }); return; }
+    if (el.querySelector('#attHolCard')) return;
+    const ks = Object.keys(attHolidays).sort();
+    const list = ks.length ? ks.map(k => `<span style="display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:99px;padding:3px 10px;margin:3px 6px 3px 0;font-size:.8rem">${_enc(_attNice(k))} · ${_enc(attHolidays[k])} <a href="#" onclick="removeAttHoliday('${k}');return false" title="Remove from holiday list" style="color:#B91C1C;font-weight:700">✕</a></span>`).join('') : '<span class="small-muted">No holidays added yet.</span>';
+    const card = `<div id="attHolCard" class="card" style="margin-bottom:14px;padding:12px 14px"><b>🏖 School holidays</b> <span class="small-muted">Not counted as school days. Adding a day that already has attendance removes it and works the totals out again.</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0"><input id="attHolFrom" type="date" style="width:auto"><span>to</span><input id="attHolTo" type="date" style="width:auto"><input id="attHolName" placeholder="Name (e.g. Independence Day)" style="width:210px"><button class="btn btn-gold btn-sm" onclick="addAttHoliday()">Add holiday</button></div><div>${list}</div></div>`;
+    const anchorCard = el.querySelector('#attBackN') ? el.querySelector('#attBackN').closest('.card') : null;
+    if (anchorCard) anchorCard.insertAdjacentHTML('afterend', card); else el.insertAdjacentHTML('afterbegin', card);
+  }; }
+
+/* Past attendance: see every marked day and change it */
+function _attMarkedDays(){ const ro = _attRoster(); return Object.keys(attendanceStore || {}).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && ro.some(p => (attendanceStore[k] || {})[p.id])).sort().reverse(); }
+function _attNiceLong(k){ return new Date(k + 'T12:00:00').toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long', year:'numeric' }); }
+function openAttDay(k){ window._attView = { key: k }; renderTeacherAttendancePanel(); try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch(_) {} }
+function closeAttDay(){ window._attView = null; renderTeacherAttendancePanel(); }
+function saveAttDay(){
+  const V = window._attView; if (!V) return; const day = attendanceStore[V.key] = attendanceStore[V.key] || {}; let n = 0;
+  _attRoster().forEach(p => { const c = document.querySelector(`input[name="attv-${p.id}"]:checked`); if (c && day[p.id] !== c.value) { day[p.id] = c.value; n++; } });
+  DB.set('attendanceStore', attendanceStore); Sound.playSuccess(); toast(n ? 'Attendance for ' + _attNice(V.key) + ' updated (' + n + ' change' + (n === 1 ? '' : 's') + ')' : 'No changes made', n ? 'success' : undefined); window._attView = null; renderTeacherAttendancePanel();
+}
+function deleteAttDay(){
+  const V = window._attView; if (!V) return;
+  showModal({ title: 'Remove this day?', message: _attNiceLong(V.key) + ' will be deleted from every pupil\'s attendance and the totals worked out again. You can mark it again later with Add past days.', confirmText: 'Yes, remove', cancelText: 'Cancel', onConfirm: () => {
+    delete attendanceStore[V.key]; DB.set('attendanceStore', attendanceStore); toast('Day removed from attendance'); window._attView = null; renderTeacherAttendancePanel(); } });
+}
+function holidayAttDay(){
+  const V = window._attView; if (!V) return;
+  showModal({ title: 'Make this day a holiday?', message: _attNiceLong(V.key) + ' will be deleted from every pupil\'s attendance, added to the holiday list, and the totals worked out again.', confirmText: 'Yes, make holiday', cancelText: 'Cancel', onConfirm: () => {
+    _attApplyHolidays([V.key], 'Holiday'); toast('Day is now a holiday'); window._attView = null; renderTeacherAttendancePanel(); } });
+}
+{ const _rtap6 = renderTeacherAttendancePanel;
+  renderTeacherAttendancePanel = function(){
+    const V = window._attView, el = _el('teacherAttendancePanelBody');
+    if (V && el) {
+      const ro = _attRoster(), day = attendanceStore[V.key] || {};
+      el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px"><div><h2 style="margin-bottom:4px">📖 ${_enc(_attNiceLong(V.key))}</h2><p class="small-muted">Change anyone's mark, then save. Pupils with no mark for this day stay unmarked unless you pick one.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="closeAttDay()">← Back</button><button class="btn btn-ghost btn-sm" onclick="holidayAttDay()">🏖 Make holiday</button><button class="btn btn-ghost btn-sm" style="color:#B91C1C" onclick="deleteAttDay()">🗑 Remove day</button><button class="btn btn-navy btn-sm" onclick="saveAttDay()">💾 Save changes</button></div></div>
+        <div class="table-wrap"><table><thead><tr><th>SN</th><th style="min-width:180px">Pupil</th><th style="text-align:center">Present</th><th style="text-align:center">Absent</th><th style="text-align:center">Late</th></tr></thead><tbody>${ro.map((p, i) => `<tr><td>${i + 1}.</td><td style="font-weight:700">${_enc(p.name)}</td>${['present','absent','late'].map(v => `<td style="text-align:center"><input type="radio" name="attv-${p.id}" value="${v}" ${day[p.id] === v ? 'checked' : ''} style="width:auto"></td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+      return; }
+    _rtap6.apply(this, arguments);
+    if (!el || window._attBack || el.querySelector('#attPastCard')) return;
+    const days = _attMarkedDays(), ro = _attRoster();
+    const rows = days.map(k => { const d = attendanceStore[k] || {}, c = { present:0, absent:0, late:0 }; ro.forEach(p => { if (c[d[p.id]] !== undefined) c[d[p.id]]++; });
+      return `<tr><td style="white-space:nowrap;font-weight:700">${_enc(_attNiceLong(k))}</td><td style="text-align:center;color:#047857">${c.present}</td><td style="text-align:center;color:#B91C1C">${c.absent}</td><td style="text-align:center">${c.late}</td><td><button class="btn btn-ghost btn-sm" onclick="openAttDay('${k}')">View / edit</button></td></tr>`; }).join('');
+    const card = `<div id="attPastCard" class="card" style="margin-bottom:14px;padding:12px 14px"><details><summary style="cursor:pointer;font-weight:700">📖 Past attendance (${days.length} day${days.length === 1 ? '' : 's'} marked). Tap to see or change any day.</summary>${days.length ? `<div class="table-wrap" style="max-height:340px;overflow:auto;margin-top:10px"><table><thead><tr><th>Day</th><th>Present</th><th>Absent</th><th>Late</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="small-muted" style="margin-top:8px">No attendance has been marked yet.</p>'}</details></div>`;
+    const hol = el.querySelector('#attHolCard'); if (hol) hol.insertAdjacentHTML('afterend', card); else el.insertAdjacentHTML('afterbegin', card);
   }; }
 
 /* Edit anything on a result/report card before it is printed (staff only) */
