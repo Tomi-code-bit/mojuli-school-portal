@@ -8017,7 +8017,7 @@ function deleteContactMessage(id){confirmDelete('Delete message?','Delete this m
 const _ral=renderAdminAnnouncementList;renderAdminAnnouncementList=function(){_ral();renderAdminMessages();};
 function saveAttendanceRegister(){try{const d=attendanceStore[todayKey()]=attendanceStore[todayKey()]||{};
  classRoster.forEach(p=>{const c=document.querySelector(`input[name="att-${p.id}"]:checked`);if(c)d[p.id]=c.value;});
- DB.set('attendanceStore',attendanceStore);window._attEditToday=false;Sound.playSuccess();toast('Attendance saved for '+fmtDate());try{ renderTeacherAttendancePanel(); }catch(_){}}catch(e){console.error(e);toast('Could not save attendance');}}
+ DB.set('attendanceStore',attendanceStore);try{ DB.set('attendanceMeta',{ key: todayKey(), at: new Date().toISOString() }); }catch(_){}window._attEditToday=false;Sound.playSuccess();toast('Attendance saved for '+fmtDate());try{ renderTeacherAttendancePanel(); }catch(_){}}catch(e){console.error(e);toast('Could not save attendance');}}
 function refreshAttendance(id){const A=SAMPLE_ATTENDANCE;A.present=A.absent=A.late=A.total=0;Object.values(attendanceStore).forEach(d=>{const v=d[id];if(v){A.total+=2;A[v]+=2;}});}
 function attPct(){const A=SAMPLE_ATTENDANCE;return A.total?Math.round((A.present+A.late)/A.total*100):0;}
 function classRankFor(id){const me=classRoster.find(p=>p.id===id);if(!me)return '-';const avg=p=>{const r=getPupilResults(p.id);return r.reduce((t,x)=>t+x.total,0)/(r.length||1);};
@@ -10393,6 +10393,25 @@ function saveAttBack(){ const B=window._attBack; if(!B||!B.dates.length) return;
       return; }
     const h = el.querySelector('h2');
     if(h && !el.querySelector('#attDateLine')){ if(cls) h.textContent = 'Mark Attendance — ' + cls; h.insertAdjacentHTML('afterend', `<p id="attDateLine" style="font-weight:700;color:var(--navy-700);margin:2px 0 4px">📅 ${nice}</p>`); }
+  }; }
+
+/* Roll call: always show when attendance was last marked */
+function _attLastMarkedText(){
+  let meta = null; try { meta = DB.get('attendanceMeta', null); } catch(_) {}
+  const keys = Object.keys(attendanceStore || {}).filter(k => Object.keys(attendanceStore[k] || {}).length).sort();
+  if (!meta && !keys.length) return 'Attendance has not been marked yet.';
+  const dayText = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long', year:'numeric' }); };
+  if (meta && meta.at && !isNaN(new Date(meta.at))) {
+    const t = new Date(meta.at);
+    return 'Last marked: ' + dayText(meta.key) + ' at ' + t.toLocaleTimeString('en-GB', { hour:'2-digit', minute:'2-digit', hour12:true }).toUpperCase();
+  }
+  return 'Last marked: ' + dayText(keys[keys.length - 1]);
+}
+{ const _rtap4 = renderTeacherAttendancePanel;
+  renderTeacherAttendancePanel = function(){ _rtap4.apply(this, arguments);
+    const el = _el('teacherAttendancePanelBody'); if(!el) return;
+    const old = el.querySelector('#attLastMarked'); if(old) old.remove();
+    el.insertAdjacentHTML('afterbegin', `<div id="attLastMarked" style="margin-bottom:12px;padding:9px 14px;border-radius:8px;background:var(--surface);border:1px solid var(--border);font-weight:700;font-size:0.9rem">🕒 ${_enc(_attLastMarkedText())}</div>`);
   }; }
 
 /* Edit anything on a result/report card before it is printed (staff only) */
