@@ -3488,7 +3488,7 @@ function teacherResultsPanelHTML(kind){
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-sm ${activeTeacherView==='pupil'?'btn-navy':'btn-ghost'}" onclick="setTeacherResultsView('pupil','${kind}')">🧑‍🎓 Per-Pupil Gradebook</button>
         <button class="btn btn-sm ${activeTeacherView==='broadsheet'?'btn-navy':'btn-ghost'}" onclick="setTeacherResultsView('broadsheet','${kind}')">📊 Class Broadsheet (${classRoster.length} Pupils)</button>
-        ${kind==='primary' && classRoster.some(p=>p.cls==='Primary 4') ? `<button class="btn btn-ghost btn-sm" onclick="importPrimary4Scores('${kind}')">📥 Import Primary 4 exam scores</button> <button class="btn btn-ghost btn-sm" onclick="importPrimary4CA3('${kind}')">📥 Import Primary 4 3rd test (CA 3)</button>` : ''}
+        <button class="btn btn-ghost btn-sm" onclick="ResultsCloud.push(true)">☁ Upload results to cloud</button> ${kind==='primary' && classRoster.some(p=>p.cls==='Primary 4') ? `<button class="btn btn-ghost btn-sm" onclick="importPrimary4Scores('${kind}')">📥 Import Primary 4 exam scores</button> <button class="btn btn-ghost btn-sm" onclick="importPrimary4CA3('${kind}')">📥 Import Primary 4 3rd test (CA 3)</button>` : ''}
         <button class="btn btn-gold btn-sm" onclick="printReportCardForPupil('${pupil.id}','${kind}')">🖨 Print ${pupil.name}'s Report</button>
       </div>
     </div>
@@ -10887,6 +10887,71 @@ if(Cloud.active() && Cloud.token && window._restoreView){
     setTimeout(function(){document.querySelectorAll('.fx-t:not(.fx-in)').forEach(function(n){var r=n.getBoundingClientRect();if(r.top<innerHeight&&r.bottom>0)n.classList.add('fx-in');});document.querySelectorAll('.fx-c:not(.fx-ci)').forEach(function(n){var r=n.getBoundingClientRect();if(r.top<innerHeight&&r.bottom>0)n.classList.add('fx-ci');});},2500);
   }catch(e){document.documentElement.classList.remove('fx');}
 })();
+
+/* ===== Cloud result snapshots: so pupils/parents see real results on any phone ===== */
+const ResultsCloud = {
+  map: {},
+  isViewer(){ try{ return /^(student|parent)/.test((session && session.role) || ''); }catch(e){ return false; } },
+  isStaff(){ try{ return /^(admin|teacher)/.test((session && session.role) || ''); }catch(e){ return false; } },
+  snap(p){
+    const kind = kindForClass(p.cls);
+    const att = {}; Object.keys(attendanceStore||{}).forEach(d => { const v = attendanceStore[d] && attendanceStore[d][p.id]; if(v) att[d] = v; });
+    const comments = Object.assign({}, pupilCommentsStore[p.id] || commentsStore[kind] || DEFAULT_COMMENTS);
+    comments.nextTerm = nextTermFor(comments);
+    return { cls: p.cls, term: settings.term, session: settings.session, rows: getPupilResults(p.id),
+      affective: pupilAffectiveStore[p.id] || affectiveStore[kind] || DEFAULT_AFFECTIVE, comments, att };
+  },
+  async push(manual){
+    if(!cloudOn() || !this.isStaff()){ if(manual) toast('Sign in online as staff to upload results.', 'error'); return; }
+    const hashes = lsGet('mjl_reshash', {}); const out = {}; let n = 0;
+    (classRoster || []).forEach(p => { if(!p || !p.id || p.cls === 'Left') return;
+      let sn; try{ sn = this.snap(p); }catch(e){ return; }
+      const h = JSON.stringify(sn); if(manual || hashes[p.id] !== h){ out[p.id] = sn; hashes[p.id] = h; n++; } });
+    const ids = Object.keys(out); if(!ids.length){ if(manual) toast('Everything is already uploaded.', 'success'); return; }
+    try{
+      for(let i = 0; i < ids.length; i += 15){ const part = {}; ids.slice(i, i + 15).forEach(k => part[k] = out[k]);
+        const r = await Cloud.rpc('portal_results_set', { p_token: Cloud.token, p_map: part }); if(!r || r.ok === false) throw new Error((r && r.reason) || 'Upload failed'); }
+      lsSet('mjl_reshash', hashes);
+      if(manual) toast('☁ ' + ids.length + ' pupils\' results uploaded. They can now see them on any phone.', 'success');
+    }catch(e){ if(manual) toast('❌ ' + (e.message || 'Upload failed') + ' (did you run supabase_results.sql?)', 'error'); }
+  },
+  later(){ clearTimeout(this._t); this._t = setTimeout(() => { if(this.isStaff()) this.push(false); }, 3000); },
+  async load(){
+    if(!cloudOn() || !this.isViewer()) return false;
+    try{
+      const m = await Cloud.rpc('portal_results_get', { p_token: Cloud.token }) || {};
+      const changed = JSON.stringify(m) !== JSON.stringify(this.map); this.map = m;
+      Object.keys(m).forEach(id => { const d = m[id];
+        if(!pupilScoresStore[id]) pupilScoresStore[id] = [];
+        if(d.affective) pupilAffectiveStore[id] = d.affective;
+        if(d.comments) pupilCommentsStore[id] = d.comments;
+        if(d.att) Object.keys(d.att).forEach(k => { attendanceStore[k] = attendanceStore[k] || {}; attendanceStore[k][id] = d.att[k]; });
+      });
+      return changed;
+    }catch(e){ return false; }
+  }
+};
+(function(){
+  const _g = getPupilResults;
+  getPupilResults = function(id, t, s){
+    if(!t && !s && ResultsCloud.isViewer() && ResultsCloud.map[id] && ResultsCloud.map[id].rows) return ResultsCloud.map[id].rows;
+    return _g.apply(this, arguments);
+  };
+  const _set = DB.set.bind(DB);
+  const watch = { pupilScoresStore:1, pupilAffectiveStore:1, pupilCommentsStore:1, attendanceStore:1, classRoster:1 };
+  DB.set = function(k, v){ _set(k, v); if(watch[k]) ResultsCloud.later(); };
+  const _ar = afterRender;
+  afterRender = function(id){
+    _ar(id);
+    try{
+      if(id === 'primary-dashboard' || id === 'secondary-dashboard' || id === 'parent-portal'){
+        ResultsCloud.load().then(ch => { if(ch) go(id, true); });
+      }
+      if(id === 'teacher-dashboard' || id === 'admin-dashboard') ResultsCloud.later();
+    }catch(e){}
+  };
+})();
+
 </script>
 </body>
 </html>
