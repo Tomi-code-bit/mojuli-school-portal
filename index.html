@@ -3488,7 +3488,7 @@ function teacherResultsPanelHTML(kind){
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-sm ${activeTeacherView==='pupil'?'btn-navy':'btn-ghost'}" onclick="setTeacherResultsView('pupil','${kind}')">🧑‍🎓 Per-Pupil Gradebook</button>
         <button class="btn btn-sm ${activeTeacherView==='broadsheet'?'btn-navy':'btn-ghost'}" onclick="setTeacherResultsView('broadsheet','${kind}')">📊 Class Broadsheet (${classRoster.length} Pupils)</button>
-        <button class="btn btn-ghost btn-sm" onclick="ResultsCloud.push(true)">☁ Upload results to cloud</button> ${kind==='primary' && classRoster.some(p=>p.cls==='Primary 4') ? `<button class="btn btn-ghost btn-sm" onclick="importPrimary4Scores('${kind}')">📥 Import Primary 4 exam scores</button> <button class="btn btn-ghost btn-sm" onclick="importPrimary4CA3('${kind}')">📥 Import Primary 4 3rd test (CA 3)</button>` : ''}
+        <button class="btn btn-ghost btn-sm" onclick="KV.syncNow()">☁ Sync everything to cloud</button> ${kind==='primary' && classRoster.some(p=>p.cls==='Primary 4') ? `<button class="btn btn-ghost btn-sm" onclick="importPrimary4Scores('${kind}')">📥 Import Primary 4 exam scores</button> <button class="btn btn-ghost btn-sm" onclick="importPrimary4CA3('${kind}')">📥 Import Primary 4 3rd test (CA 3)</button>` : ''}
         <button class="btn btn-gold btn-sm" onclick="printReportCardForPupil('${pupil.id}','${kind}')">🖨 Print ${pupil.name}'s Report</button>
       </div>
     </div>
@@ -10950,6 +10950,79 @@ const ResultsCloud = {
       if(id === 'teacher-dashboard' || id === 'admin-dashboard') ResultsCloud.later();
     }catch(e){}
   };
+})();
+
+
+/* ===== Keep every device in step: PC changes reach the phone (and the other way round) ===== */
+const KV = {
+  setters: {
+    pupilScoresStore: v => { pupilScoresStore = v; }, pupilAffectiveStore: v => { pupilAffectiveStore = v; },
+    pupilCommentsStore: v => { pupilCommentsStore = v; }, termResultsHistory: v => { termResultsHistory = v; },
+    resultsStore: v => { resultsStore = v; }, affectiveStore: v => { affectiveStore = v; }, commentsStore: v => { commentsStore = v; },
+    classHistory: v => { classHistory = v; }, assignmentsStore: v => { assignmentsStore = v; }, announcements: v => { announcements = v; },
+    attendanceStore: v => { attendanceStore = v; }, attendanceHolidays: v => { attHolidays = v; },
+    attendanceMeta: v => {}, settings: v => { settings = Object.assign({}, settings, v); }
+  },
+  meta: lsGet('mjl_kvmeta', {}), loaded: false, applying: false, timers: {},
+  saveMeta(){ lsSet('mjl_kvmeta', this.meta); },
+  staff(){ return /^(admin|teacher)/.test((session && session.role) || ''); },
+  read(k){ let v = DB.get(k, null); if(k === 'settings' && v){ v = Object.assign({}, v); delete v.logoDataUrl; } return v; },
+  async push(k){
+    if(!cloudOn() || !this.staff()) return false;
+    const v = this.read(k); if(v === null || v === undefined) return false;
+    try{ const r = await Cloud.rpc('portal_kv_set', { p_token: Cloud.token, p_key: k, p_data: v });
+      if(!r || r.ok === false) return false;
+      this.meta[k] = { t: r.t || Date.now(), dirty: false }; this.saveMeta(); return true;
+    }catch(e){ return false; }
+  },
+  touched(k){
+    if(this.applying || !this.staff()) return;
+    this.meta[k] = Object.assign({}, this.meta[k], { dirty: true }); this.saveMeta();
+    if(!this.loaded) return;
+    clearTimeout(this.timers[k]); this.timers[k] = setTimeout(() => this.push(k), 1500);
+  },
+  async pushAll(){ let n = 0; for(const k of Object.keys(this.setters)){ if(DB.get(k, null) !== null && await this.push(k)) n++; } return n; },
+  async load(){
+    if(!cloudOn()) return false;
+    let m; try{ m = await Cloud.rpc('portal_kv_get', { p_token: Cloud.token }) || {}; }catch(e){ return false; }
+    let changed = false; const staff = this.staff();
+    for(const k of Object.keys(m)){
+      const c = m[k], me = this.meta[k] || {}; if(!this.setters[k]) continue;
+      if((c.t || 0) <= (me.t || 0)) continue;
+      if(me.dirty && staff){ this.push(k); continue; }
+      this.applying = true;
+      try{ this.setters[k](c.d); DB.set(k, k === 'settings' ? Object.assign({}, DB.get('settings', {}) || {}, c.d) : c.d); }catch(e){}
+      this.applying = false;
+      this.meta[k] = { t: c.t, dirty: false }; changed = true;
+    }
+    this.saveMeta(); this.loaded = true;
+    if(staff) Object.keys(this.meta).forEach(k => { if(this.meta[k].dirty) this.push(k); });
+    return changed;
+  },
+  async syncNow(){
+    if(!cloudOn() || !this.staff()){ toast('Sign in online as staff to sync.', 'error'); return; }
+    toast('Syncing everything to the cloud…');
+    const n = await this.pushAll(); await ResultsCloud.push(true);
+    toast('☁ Done. ' + n + ' sets of school data synced. Every phone and PC now shows the same.', 'success');
+  }
+};
+(function(){
+  const _set = DB.set;
+  DB.set = function(k, v){ _set.call(DB, k, v); if(KV.setters[k]) KV.touched(k); };
+  const _ar = afterRender;
+  afterRender = function(id){
+    _ar(id);
+    try{
+      if(/dashboard|parent-portal/.test(id)){
+        KV.load().then(ch => { if(ch){ ResultsCloud.map = ResultsCloud.map; go(id, true); } });
+      }
+    }catch(e){}
+  };
+  document.addEventListener('visibilitychange', () => {
+    if(document.visibilityState !== 'visible' || !KV.loaded) return;
+    const ae = document.activeElement; if(ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return;
+    KV.load().then(ch => { if(ch){ const v = (document.querySelector('.view.active,[data-view].active')||{}).id; try{ const h = location.hash.replace('#',''); if(h) go(h, true); }catch(e){} } });
+  });
 })();
 
 </script>
