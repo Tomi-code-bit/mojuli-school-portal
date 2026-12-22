@@ -3332,7 +3332,7 @@ function buildReportCardHTML(student, kind, pupilId){
         <div>
           <p><b>Class Teacher's Assessment:</b> ${escapeHtml(comments.classTeacher.replace('{firstName}', firstName))}</p>
           <p><b>Principal's Remark:</b> ${escapeHtml(comments.principal)}</p>
-          <p class="rc-next">${escapeHtml(settings.nextTerm || comments.nextTerm)}</p>
+          <p class="rc-next">${escapeHtml(nextTermFor(comments))}</p>
         </div>
         <div class="rc-sign">
           <div>Class Teacher Signature</div>
@@ -3638,7 +3638,7 @@ function teacherResultsPanelHTML(kind){
         </div>
         <div class="field mb0">
           <label>Resumption Schedule Notice</label>
-          <input onchange="updatePupilComment('${pupil.id}','nextTerm',this.value)" value="${escapeHtml(comments.nextTerm || settings.nextTerm)}">
+          <input onchange="updatePupilComment('${pupil.id}','nextTerm',this.value)" value="${escapeHtml(nextTermFor(comments))}">
         </div>
       </div>
     `}
@@ -3680,6 +3680,11 @@ function updatePupilAffective(pupilId, idx, value, kind) {
   toast('Affective trait grade saved');
 }
 
+function nextTermFor(c){
+  const v = c && c.nextTerm;
+  if (v && v !== DEFAULT_COMMENTS.nextTerm) return v;
+  return settings.nextTerm || DEFAULT_COMMENTS.nextTerm;
+}
 function updatePupilComment(pupilId, field, value) {
   if (!pupilCommentsStore[pupilId]) {
     pupilCommentsStore[pupilId] = { ...DEFAULT_COMMENTS };
@@ -5376,7 +5381,7 @@ function studentDashboard(kind){
         <div style="min-width:0"><b>${s.name}</b>
         <span>${s.cls} &bull; ${s.id}</span></div>
       </div>
-      <button class="tab active" data-tab-sd="overview">📊 Performance Overview</button>
+      <button class="tab active" data-tab-sd="checkresult">🎓 Check Your Result</button>
       <button class="tab" data-tab-sd="attendance">📅 Attendance Log</button>
       <button class="tab" data-tab-sd="homework">📝 Homework</button>
       ${extraTab}
@@ -5387,6 +5392,7 @@ function studentDashboard(kind){
       <button class="tab" data-tab-sd="announcements">📢 Bulletins</button>
       <button class="tab" data-tab-sd="calendar">📆 School Calendar</button>
       <button class="tab" data-tab-sd="profile">👤 Pupil Profile</button>
+      <button class="tab" data-tab-sd="overview" id="sdOverviewTab">${resultChecked(s.id)?'📊':'🔒'} Performance Overview</button>
       <button class="tab" style="margin-top:auto;color:var(--gold-400)" data-go="home">🚪 Sign Out</button>
     </aside>
     
@@ -5399,7 +5405,7 @@ function studentDashboard(kind){
         <button class="btn btn-navy btn-sm" onclick="printReportCardForPupil('${s.id}', '${kind}')">🖨 Print Term Report</button>
       </div>
 
-      <div data-panel-sd="overview" class="panel active">
+      <div data-panel-sd="overview" class="panel">
         <div class="stat-cards">
           <div class="card">
             <b>${SAMPLE_ATTENDANCE.present} / ${SAMPLE_ATTENDANCE.total}</b>
@@ -5479,7 +5485,14 @@ function studentDashboard(kind){
         </div>
       </div>
 
-      <div data-panel-sd="results" class="panel" style="display:none !important" hidden>
+      <div data-panel-sd="checkresult" class="panel active">
+        <div class="card" id="sdCheckCard" style="text-align:center;padding:36px 20px;margin-bottom:20px">
+          <div style="font-size:3rem">🎓</div>
+          <h2 style="margin:8px 0">Check Your Result</h2>
+          <p class="small-muted" style="margin-bottom:18px">Tap the button below to see your ${s.term} scores. Your Performance Overview opens after you have checked your result.</p>
+          <button class="btn btn-gold" onclick="checkMyResult('${s.id}')">Check My Result</button>
+        </div>
+        <div id="sdResultBox" style="display:none">
         <div class="dash-topbar" style="margin-bottom:0">
           <div>
             <h2 style="margin-bottom:4px">Academic Score Sheet — ${s.term}</h2>
@@ -5524,6 +5537,7 @@ function studentDashboard(kind){
               `).join('')}
             </tbody>
           </table>
+        </div>
         </div>
       </div>
 
@@ -7644,9 +7658,22 @@ function afterRender(id){
   applyAllSchoolSettings();
 }
 
+function resultChecked(pid){ try{ return !!(DB.get('resultChecked',{})||{})[pid]; }catch(e){ return false; } }
+function checkMyResult(pid){
+  try{ const m=DB.get('resultChecked',{})||{}; m[pid]=true; DB.set('resultChecked',m); }catch(e){}
+  const box=document.getElementById('sdResultBox'); if(box) box.style.display='';
+  const card=document.getElementById('sdCheckCard'); if(card) card.style.display='none';
+  const t=document.getElementById('sdOverviewTab'); if(t) t.textContent='📊 Performance Overview';
+  try{ Sound.playSuccess(); }catch(e){}
+  toast('Result opened. Your Performance Overview is now unlocked.');
+}
 function initDashTabs(prefix){
   document.querySelectorAll(`[data-tab-${prefix}]`).forEach(btn=>{
     btn.addEventListener('click', ()=>{
+      if(prefix==='sd' && btn.getAttribute('data-tab-sd')==='overview'){
+        const sid=(session&&session.student&&session.student.id)||'';
+        if(!resultChecked(sid)){ toast('Check your result first to open the Performance Overview','error'); const c=document.querySelector('[data-tab-sd="checkresult"]'); if(c&&!c.classList.contains('active')){ const sv=Sound.playClick; Sound.playClick=()=>{}; c.click(); Sound.playClick=sv; } return; }
+      }
       Sound.playClick();
       document.querySelectorAll(`[data-tab-${prefix}]`).forEach(b=>b.classList.remove('active'));
       btn.classList.add('active');
@@ -10007,12 +10034,13 @@ function lockHTML(fs, stu){
     <p class="small-muted">You can still use Homework, Timetable, CBT Test / Exam, Bulletins, School Calendar, Book List and the Pupil Profile.</p></div>`;
 }
 function gateStudent(){
+  try{ const sid=(session&&session.student&&session.student.id)||''; if(resultChecked(sid)){ const b=document.getElementById('sdResultBox'); if(b) b.style.display=''; const c=document.getElementById('sdCheckCard'); if(c) c.style.display='none'; } }catch(e){}
   const st = session && session.student; if(!st) return; const fs = feeState(myPid(), st.cls);
   const ALLOW = ['homework','timetable','announcements','calendar','profile','books','cbt'];
   if(!fs.cleared){
     document.querySelectorAll('[data-panel-sd]').forEach(p => { if(!ALLOW.includes(p.dataset.panelSd)){ p.classList.add('locked'); if(!p.querySelector('.pay-lock')) p.insertAdjacentHTML('afterbegin', lockHTML(fs, true)); } });
   } else if(!Rel.is(st.cls)){
-    ['overview','results','attendance'].forEach(k => { const p = document.querySelector('[data-panel-sd="' + k + '"]'); if(p){ p.classList.add('locked'); if(!p.querySelector('.pay-lock')) p.insertAdjacentHTML('afterbegin', finalHTML()); } });
+    ['overview','checkresult','attendance'].forEach(k => { const p = document.querySelector('[data-panel-sd="' + k + '"]'); if(p){ p.classList.add('locked'); if(!p.querySelector('.pay-lock')) p.insertAdjacentHTML('afterbegin', finalHTML()); } });
   }
   if(!fs.cleared || !Rel.is(st.cls)) document.querySelectorAll('.dash-shell button[onclick*="printReportCard"]').forEach(b => b.remove());
 }
