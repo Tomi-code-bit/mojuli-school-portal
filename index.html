@@ -10892,7 +10892,7 @@ if(Cloud.active() && Cloud.token && window._restoreView){
 const ResultsCloud = {
   map: {},
   isViewer(){ try{ return /^(student|parent)/.test((session && session.role) || ''); }catch(e){ return false; } },
-  isStaff(){ try{ return /^(admin|teacher)/.test((session && session.role) || ''); }catch(e){ return false; } },
+  isStaff(){ try{ return /^(staff|admin|teacher)/.test((session && session.role) || ''); }catch(e){ return false; } },
   snap(p){
     const kind = kindForClass(p.cls);
     const att = {}; Object.keys(attendanceStore||{}).forEach(d => { const v = attendanceStore[d] && attendanceStore[d][p.id]; if(v) att[d] = v; });
@@ -10965,7 +10965,7 @@ const KV = {
   },
   meta: lsGet('mjl_kvmeta', {}), loaded: false, applying: false, timers: {},
   saveMeta(){ lsSet('mjl_kvmeta', this.meta); },
-  staff(){ return /^(admin|teacher)/.test((session && session.role) || ''); },
+  staff(){ return /^(staff|admin|teacher)/.test((session && session.role) || ''); },
   read(k){ let v = DB.get(k, null); if(k === 'settings' && v){ v = Object.assign({}, v); delete v.logoDataUrl; } return v; },
   async push(k){
     if(!cloudOn() || !this.staff()) return false;
