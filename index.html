@@ -9618,7 +9618,7 @@ const R5_CSS = `
 .new-dot{ background:#C62828; color:#fff; border-radius:10px; padding:1px 7px; font-size:.72rem; margin-left:6px; }
 .rc-qr{ display:flex; align-items:center; gap:10px; justify-content:flex-end; margin-top:8px; font-size:.68rem; color:#475569; }
 .rc-qr svg{ border:1px solid #CBD5E1; }
-@media print{ @page{ margin:8mm; } #printReportCard{ overflow:hidden; } .rc-page{ break-inside:avoid; page-break-inside:avoid; } }
+@media print{ #resultPageOverlay{ display:none !important; } @page{ margin:8mm; } #printReportCard{ overflow:hidden; } .rc-page{ break-inside:avoid; page-break-inside:avoid; } }
 `;
 { const st=document.createElement('style'); st.textContent=R5_CSS; document.head.appendChild(st); }
 const num = v => { const n = Number(String(v == null ? '' : v).replace(/[^\d.]/g,'')); return isFinite(n) ? n : 0; };
@@ -11031,74 +11031,38 @@ const KV = {
 /* ===== Full-page result view (easy to read on a phone) ===== */
 function openResultPage(){
   const st = session && session.student; if(!st) return;
-  const rows = getPupilResults(st.id) || [];
-  const n = rows.length || 1, tot = rows.reduce((a, r) => a + (+r.total || 0), 0), pct = Math.round(tot / (n * 100) * 100);
-  const att = (typeof attendanceSummary === 'function') ? attendanceSummary(st.id) : null;
-  const kind = kindForClass(st.cls);
-  const cm = Object.assign({}, pupilCommentsStore[st.id] || commentsStore[kind] || DEFAULT_COMMENTS);
-  const fn = (st.name || '').split(' ')[0] || 'Student';
-  const gcol = g => ({A:'#047857', B:'#1d4ed8', C:'#b45309', D:'#c2410c', E:'#b91c1c'})[g] || '#475569';
-  const cards = rows.map((r, i) => `
-    <div class="rp-sub">
-      <div class="rp-sub-top"><div class="rp-sub-name">${i + 1}. ${escapeHtml(r.subject)}</div><div class="rp-grade" style="background:${gcol(r.grade)}">${escapeHtml(String(r.grade))}</div></div>
-      <div class="rp-total"><b>${r.total}</b><span>/100</span></div>
-      <div class="rp-grid">
-        <div><i>CA 1</i><b>${r.ca1}</b></div><div><i>CA 2</i><b>${r.ca2}</b></div><div><i>CA 3</i><b>${r.ca3}</b></div>
-        <div><i>CA /60</i><b>${r.caTotal}</b></div><div><i>Exam /40</i><b>${r.exam}</b></div><div><i>Position</i><b>${escapeHtml(String(r.position))}</b></div>
-        <div><i>Class avg</i><b>${r.classAverage}</b></div><div><i>Cumulative</i><b>${r.cumulative}</b></div><div><i>Last term</i><b>${(+r.lastTermBF > 0) ? r.lastTermBF : '-'}</b></div>
-      </div>
-      <div class="rp-rem">Teacher's remark: <b>${escapeHtml(String(r.remark || '-'))}</b></div>
-    </div>`).join('');
+  const html = buildReportCardHTML({ name: st.name, id: st.id, cls: st.cls, session: settings.session, term: settings.term, gender: st.gender, photoUrl: st.photoUrl }, kindForClass(st.cls), st.id);
   let ov = document.getElementById('resultPageOverlay');
   if(!ov){ ov = document.createElement('div'); ov.id = 'resultPageOverlay'; document.body.appendChild(ov); }
   ov.innerHTML = `
-    <div class="rp-bar"><button class="btn btn-ghost btn-sm" id="rpClose">✕ Close</button><div class="rp-bar-t">My Result</div><button class="btn btn-navy btn-sm" id="rpPrint">🖨 Print Result</button></div>
-    <div class="rp-body">
-      <div class="rp-head"><div class="rp-name">${escapeHtml((st.name || '').toUpperCase())}</div>
-        <div class="rp-meta">${escapeHtml(st.cls || '')} · ${escapeHtml(st.id)} · ${escapeHtml(settings.term)} · ${escapeHtml(settings.session)}</div>
-        ${att && att.total ? `<div class="rp-meta">Attendance: ${att.days} of ${att.total} school days</div>` : ''}</div>
-      <div class="rp-sum">
-        <div><i>Aggregate</i><b>${tot} / ${n * 100}</b></div><div><i>Percentage</i><b>${pct}%</b></div>
-        <div><i>Result</i><b style="color:${pct >= 50 ? '#047857' : '#b91c1c'}">${pct >= 50 ? 'PASSED' : 'WEAK'}</b></div><div><i>Standing</i><b style="font-size:.85rem">${overallRemarkFor(pct)}</b></div>
-      </div>
-      <h3 class="rp-h">Subjects</h3>${cards}
-      <div class="rp-note"><p><b>Class Teacher's Remark:</b> ${escapeHtml(String(cm.classTeacher || cm.teacher || '').replace(/\{firstName\}/g, fn))}</p>
-        <p><b>Principal's Remark:</b> ${escapeHtml(String(cm.principal || ''))}</p>
-        <p style="color:#b91c1c;font-weight:700">${escapeHtml(nextTermFor(cm))}</p></div>
-      <p class="rp-key">A = 70–100 (Excellent) · B = 60–69 (Very Good) · C = 50–59 (Good) · D = 40–49 (Average) · E = 0–39 (Poor)</p>
-    </div>`;
+    <div class="rp-bar"><button class="btn btn-ghost btn-sm" id="rpClose">✕ Close</button>
+      <div class="rp-zoom"><button id="rpMinus" aria-label="Zoom out">−</button><button id="rpFit" aria-label="Fit to screen">Fit</button><button id="rpPlus" aria-label="Zoom in">+</button></div>
+      <button class="btn btn-navy btn-sm" id="rpPrint">🖨 Print Result</button></div>
+    <div class="rp-stage"><div class="rp-sizer" id="rpSizer"><div class="rp-scale" id="rpScale">${html}</div></div></div>`;
+  const BASE = 860, sizer = ov.querySelector('#rpSizer'), scaleEl = ov.querySelector('#rpScale');
+  let k = 1;
+  const apply = () => { scaleEl.style.transform = 'scale(' + k + ')'; sizer.style.width = (BASE * k) + 'px'; sizer.style.height = (scaleEl.offsetHeight * k) + 'px'; };
+  const fit = () => { k = Math.min(1, (Math.min(window.innerWidth, document.documentElement.clientWidth || 9999) - 16) / BASE); apply(); };
   ov.classList.add('open'); document.documentElement.style.overflow = 'hidden';
-  const close = () => { ov.classList.remove('open'); document.documentElement.style.overflow = ''; };
-  document.getElementById('rpClose').onclick = close;
-  document.getElementById('rpPrint').onclick = () => viewCurrentResult();
-  ov.scrollTop = 0;
+  fit(); setTimeout(apply, 300); setTimeout(apply, 1200);
+  ov.querySelector('#rpMinus').onclick = () => { k = Math.max(.25, k - .12); apply(); };
+  ov.querySelector('#rpPlus').onclick = () => { k = Math.min(1.6, k + .12); apply(); };
+  ov.querySelector('#rpFit').onclick = fit;
+  ov.querySelector('#rpClose').onclick = () => { ov.classList.remove('open'); document.documentElement.style.overflow = ''; };
+  ov.querySelector('#rpPrint').onclick = () => viewCurrentResult();
+  ov.scrollTop = 0; ov.scrollLeft = 0;
 }
 (function(){
   const st = document.createElement('style');
   st.textContent = `
-  #resultPageOverlay{display:none;position:fixed;inset:0;z-index:9000;background:#f1f5f9;color:#0f172a;overflow:auto;-webkit-overflow-scrolling:touch}
+  #resultPageOverlay{display:none;position:fixed;inset:0;z-index:240;background:#dbe3ef;color:#0f172a;overflow:auto;-webkit-overflow-scrolling:touch}
   #resultPageOverlay.open{display:block}
-  .rp-bar{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;background:#0b2a5b;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+  .rp-bar{position:sticky;top:0;left:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;background:#0b2a5b;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25);width:100%;box-sizing:border-box}
   .rp-bar .btn-ghost{background:#fff;color:#0b2a5b;border:0}.rp-bar .btn-navy{background:#ffc20e;color:#0b2a5b;border:0;font-weight:700}
-  .rp-bar-t{font-weight:700;font-size:1.05rem}
-  .rp-body{max-width:760px;margin:0 auto;padding:14px 12px 60px}
-  .rp-head{background:#fff;border-radius:16px;padding:16px;margin-bottom:12px;border-left:6px solid #ffc20e}
-  .rp-name{font-size:1.15rem;font-weight:800;color:#0b2a5b}.rp-meta{font-size:.9rem;color:#475569;margin-top:4px}
-  .rp-sum{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px}
-  .rp-sum>div{background:#fff;border-radius:14px;padding:12px;text-align:center}
-  .rp-sum i,.rp-grid i{display:block;font-style:normal;font-size:.72rem;letter-spacing:.04em;text-transform:uppercase;color:#64748b}
-  .rp-sum b{font-size:1.25rem;color:#0b2a5b}
-  .rp-h{margin:16px 2px 8px;color:#0b2a5b}
-  .rp-sub{background:#fff;border-radius:16px;padding:14px;margin-bottom:10px;box-shadow:0 1px 4px rgba(15,23,42,.08)}
-  .rp-sub-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
-  .rp-sub-name{font-weight:700;font-size:1rem;color:#0f172a}
-  .rp-grade{min-width:34px;height:34px;border-radius:50%;color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center}
-  .rp-total{margin:6px 0 10px}.rp-total b{font-size:1.9rem;color:#0b2a5b}.rp-total span{color:#64748b;margin-left:3px}
-  .rp-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-  .rp-grid>div{background:#f1f5f9;border-radius:10px;padding:8px;text-align:center}.rp-grid b{font-size:1rem;color:#0f172a}
-  .rp-rem{margin-top:10px;font-size:.9rem;color:#334155}
-  .rp-note{background:#fff;border-radius:16px;padding:14px;margin-top:14px;line-height:1.5}
-  .rp-key{font-size:.78rem;color:#64748b;margin-top:12px}
+  .rp-zoom{display:flex;gap:6px}.rp-zoom button{min-width:38px;height:34px;border-radius:8px;border:0;background:rgba(255,255,255,.16);color:#fff;font-weight:800;font-size:1rem}
+  .rp-stage{padding:10px 8px 60px}
+  .rp-sizer{margin:0 auto;position:relative}
+  .rp-scale{width:860px;transform-origin:top left;position:absolute;top:0;left:0;box-shadow:0 4px 18px rgba(15,23,42,.25)}
   body:has(#resultPageOverlay.open) .whatsapp-float-widget{display:none !important}`;
   document.head.appendChild(st);
 })();
