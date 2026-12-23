@@ -1984,6 +1984,9 @@ body.sec-off [data-go="student-login-secondary"], body.sec-off .level-btn[data-g
 .tt-table th, .tt-table td{ border: 1px solid var(--border); padding: 6px 8px; font-size: .85rem; }
 .tt-table input{ width: 100%; min-width: 90px; padding: 6px 8px; font-size: .85rem; }
 img{ cursor: default; } table img, .zoomwrap img{ cursor: zoom-in; }
+#genericModalCard:has(#prClose){display:flex;flex-direction:column}
+#genericModalCard:has(#prClose) .modal-actions{order:-1;position:sticky;top:0;z-index:5;background:inherit;padding:8px 0 10px;margin:0 0 8px;justify-content:flex-end}
+body:has(#genericModalOverlay.open) .whatsapp-float-widget{display:none !important}
 </style>
 </head>
 <body>
@@ -5489,8 +5492,9 @@ function studentDashboard(kind){
         <div class="card" id="sdCheckCard" style="text-align:center;padding:36px 20px;margin-bottom:20px">
           <div style="font-size:3rem">🎓</div>
           <h2 style="margin:8px 0">Check Your Result</h2>
-          <p class="small-muted" style="margin-bottom:18px">Tap the button below to see your ${s.term} scores. Your Performance Overview opens after you have checked your result.</p>
-          <button class="btn btn-gold" onclick="checkMyResult('${s.id}')">Check My Result</button>
+          <div style="display:inline-block;background:rgba(255,194,14,.15);border:1px solid var(--gold-400,#f5c518);border-radius:999px;padding:6px 16px;font-weight:700;margin-bottom:10px">${s.term || settings.term} · ${s.cls} · ${settings.session}</div>
+          <p class="small-muted" style="margin-bottom:18px">Tap the button below to open your <b>${s.term || settings.term}</b> result for <b>${s.cls}</b>. Your Performance Overview opens after you have checked your result.</p>
+          <button class="btn btn-gold" onclick="checkMyResult('${s.id}')">🎓 Check Your Result</button>
         </div>
         <div id="sdResultBox" style="display:none">
         <div class="dash-topbar" style="margin-bottom:0">
@@ -7661,11 +7665,9 @@ function afterRender(id){
 function resultChecked(pid){ try{ return !!(DB.get('resultChecked',{})||{})[pid]; }catch(e){ return false; } }
 function checkMyResult(pid){
   try{ const m=DB.get('resultChecked',{})||{}; m[pid]=true; DB.set('resultChecked',m); }catch(e){}
-  const box=document.getElementById('sdResultBox'); if(box) box.style.display='';
-  const card=document.getElementById('sdCheckCard'); if(card) card.style.display='none';
   const t=document.getElementById('sdOverviewTab'); if(t) t.textContent='📊 Performance Overview';
   try{ Sound.playSuccess(); }catch(e){}
-  toast('Result opened. Your Performance Overview is now unlocked.');
+  try{ viewCurrentResult(); }catch(e){ toast('Could not open the result. Please try again.', 'error'); }
 }
 function initDashTabs(prefix){
   document.querySelectorAll(`[data-tab-${prefix}]`).forEach(btn=>{
@@ -10034,7 +10036,7 @@ function lockHTML(fs, stu){
     <p class="small-muted">You can still use Homework, Timetable, CBT Test / Exam, Bulletins, School Calendar, Book List and the Pupil Profile.</p></div>`;
 }
 function gateStudent(){
-  try{ const sid=(session&&session.student&&session.student.id)||''; if(resultChecked(sid)){ const b=document.getElementById('sdResultBox'); if(b) b.style.display=''; const c=document.getElementById('sdCheckCard'); if(c) c.style.display='none'; } }catch(e){}
+  try{ const sid=(session&&session.student&&session.student.id)||'';  }catch(e){}
   const st = session && session.student; if(!st) return; const fs = feeState(myPid(), st.cls);
   const ALLOW = ['homework','timetable','announcements','calendar','profile','books','cbt'];
   if(!fs.cleared){
